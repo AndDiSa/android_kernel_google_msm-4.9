@@ -4626,9 +4626,10 @@ static int selinux_socket_sendmsg(struct socket *sock, struct msghdr *msg,
 		return rc;
 
 	if (addr && (msg->msg_flags & MSG_FASTOPEN) &&
-	    (sk_is_tcp(sock->sk) ||
-	     (sk_is_inet(sock->sk) && sock->sk->sk_type == SOCK_STREAM &&
-	      sock->sk->sk_protocol == IPPROTO_MPTCP))) {
+	    (sock->sk->sk_family == PF_INET ||
+	     sock->sk->sk_family == PF_INET6) &&
+	    sock->sk->sk_type == SOCK_STREAM &&
+	    sock->sk->sk_protocol == IPPROTO_TCP) {
 		rc = selinux_socket_connect(sock, addr, addrlen);
 		if (rc)
 			return rc;

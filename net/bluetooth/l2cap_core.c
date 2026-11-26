@@ -4055,7 +4055,6 @@ static int l2cap_connect_create_rsp(struct l2cap_conn *conn,
 		break;
 	}
 
-done:
 	l2cap_chan_unlock(chan);
 	l2cap_chan_put(chan);
 
@@ -5422,6 +5421,7 @@ static int l2cap_le_connect_rsp(struct l2cap_conn *conn,
 		break;
 	}
 
+done:
 	l2cap_chan_unlock(chan);
 	l2cap_chan_put(chan);
 

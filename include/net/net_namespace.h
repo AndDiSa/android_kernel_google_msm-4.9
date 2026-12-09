@@ -262,7 +262,7 @@ typedef struct {
 static inline void write_pnet(possible_net_t *pnet, struct net *net)
 {
 #ifdef CONFIG_NET_NS
-	pnet->net = net;
+	WRITE_ONCE(pnet->net, net);
 #endif
 }
 
@@ -270,6 +270,18 @@ static inline struct net *read_pnet(const possible_net_t *pnet)
 {
 #ifdef CONFIG_NET_NS
 	return pnet->net;
+#else
+	return &init_net;
+#endif
+}
+
+static inline struct net *read_pnet_rcu(const possible_net_t *pnet)
+{
+#ifdef CONFIG_NET_NS
+	struct net *net = READ_ONCE(pnet->net);
+
+	smp_read_barrier_depends();
+	return net;
 #else
 	return &init_net;
 #endif

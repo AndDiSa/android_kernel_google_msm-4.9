@@ -2032,7 +2032,8 @@ static int ip6_tnl_changelink(struct net_device *dev, struct nlattr *tb[],
 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
 	struct ip_tunnel_encap ipencap;
 
-	if (!rtnl_dev_link_net_capable(dev, net))
+	if (!net_eq(net, dev_net(dev)) &&
+	    !ns_capable(net->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
 	if (dev == ip6n->fb_tnl_dev)

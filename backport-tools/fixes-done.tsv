@@ -1511,3 +1511,9 @@
 1508	1213df0bc599	xfrm/compat: pass on the translated length of a socket policy	n/a	-	xfrm compat path compiled out: CONFIG_ANDROID=y, no CONFIG_XFRM_USER_COMPAT
 1509	aad0a8ec0312	namespace: allow bind mounts of ephemeral procfs files again	ported	733f86b58991	no MOVE_MOUNT_BENEATH: check in propagate_one()
 1510	a4a304f126da	bpf: Use the checked TCP header length in the syncookie helpers	n/a	-	no CONFIG_SYN_COOKIES; tcp_v4/v6_get_syncookie() not in this tree
+1511	f3d14cc756d5	ipv4: do not trust ICMP-locked PMTU while forwarding	ported	3e93790ab63f	only the first test in ip_dst_mtu_maybe_forward(); no 576 clamp in 4.9
+1512	39938b43216c	net: update RX queue kobjects during device unregistration	ported	3514247e7a30	ASSERT_RTNL(); check inside CONFIG_SYSFS
+1513	e9d9699e2350	tcp: avoid table_perturb overflow on single node hosts	already	-	4.9 allocates table_perturb with kmalloc_array()
+1514	748d6366ed6b	net: reset the mac header in __dev_direct_xmit()	n/a	-	no __dev_direct_xmit() (no AF_XDP) in this tree
+1515	7a4b2f431908	net: don't fragment decrypted skbs	n/a	-	no skb->decrypted, kTLS or PSP in this tree
+1516	2249ae4ff9bd	xhci: Give back URB under lock in xhci_urb_dequeue()	n/a	-	no HCD_BH in 4.9 xhci: giveback is synchronous and must drop xhci->lock

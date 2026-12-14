@@ -1517,3 +1517,4 @@
 1514	748d6366ed6b	net: reset the mac header in __dev_direct_xmit()	n/a	-	no __dev_direct_xmit() (no AF_XDP) in this tree
 1515	7a4b2f431908	net: don't fragment decrypted skbs	n/a	-	no skb->decrypted, kTLS or PSP in this tree
 1516	2249ae4ff9bd	xhci: Give back URB under lock in xhci_urb_dequeue()	n/a	-	no HCD_BH in 4.9 xhci: giveback is synchronous and must drop xhci->lock
+1517	d4cfe088dab7	perf: Robustify perf_ctx_{dis,en}able() vs EVENT_FLAGS	n/a	-	no perf_ctx_disable()/perf_event_pmu_context in 4.9 (from f06cc667f799, v6.7)

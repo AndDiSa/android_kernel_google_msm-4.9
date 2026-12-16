@@ -68,7 +68,10 @@ if [ -n "$behind" ]; then
   repo sync -c --force-sync $behind
 fi
 # The ROM builds this tree's HEAD, including fixes not pushed yet; they are pushed only on PASS.
-KC=$(git -C "$SRC" rev-parse HEAD)
+# It checks out the newest commit that changed the kernel source, not HEAD: the version string
+# carries the commit id, and a new id alone relinks the whole kernel (full LTO, 25-85 minutes),
+# though commits to backport-tools (test results, the fix table) change nothing in it.
+KC=$(git -C "$SRC" log -1 --format=%H HEAD -- . ':(exclude)backport-tools')
 git -C "$T/kernel/google/msm-4.9" fetch -q --depth=1 "file://$SRC" "$KC"
 git -C "$T/kernel/google/msm-4.9" checkout -q "$KC"
 echo "kernel: $(git -C "$SRC" log -1 --format='%h %s' "$KC" | cut -c1-80)"

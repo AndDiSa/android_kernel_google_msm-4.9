@@ -25,6 +25,7 @@
 #include <linux/huge_mm.h>
 #include <linux/iommu.h>
 #include <linux/iova.h>
+#include <linux/overflow.h>
 #include <linux/irq.h>
 #include <linux/mm.h>
 #include <linux/overflow.h>
@@ -665,7 +666,7 @@ int iommu_dma_map_sg(struct device *dev, struct scatterlist *sg,
 		sg_dma_len(s) = s_length;
 		s->offset -= s_iova_off;
 		s_length = iova_align(iovad, s_length + s_iova_off);
-		if (s_length != (unsigned int)s_length)
+		if (s_length > UINT_MAX)
 			goto out_restore_sg;
 		s->length = s_length;
 
@@ -688,9 +689,10 @@ int iommu_dma_map_sg(struct device *dev, struct scatterlist *sg,
 			/*
 			 * For large mappings spanning multiple GBs we
 			 * may not be able to fit all needed padding into
-			 * sg->length.
+			 * sg->length. pad_len < s_length <= UINT_MAX here.
 			 */
-			if (__builtin_add_overflow(prev->length, pad_len, &new_prev_len))
+			if (check_add_overflow(prev->length, (unsigned int)pad_len,
+					       &new_prev_len))
 				goto out_restore_sg;
 
 			prev->length = new_prev_len;

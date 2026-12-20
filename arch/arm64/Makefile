@@ -18,7 +18,7 @@ ifeq ($(CONFIG_RELOCATABLE), y)
 # Pass --no-apply-dynamic-relocs to restore pre-binutils-2.27 behaviour
 # for relative relocs, since this leads to better Image compression
 # with the relocation offsets always being zero.
-LDFLAGS_vmlinux		+= -pie -shared -Bsymbolic \
+LDFLAGS_vmlinux		+= -shared -Bsymbolic -z notext -z norelro \
 			$(call ld-option, --no-apply-dynamic-relocs)
 endif
 
@@ -100,15 +100,22 @@ ifeq ($(CONFIG_SHADOW_CALL_STACK), y)
 KBUILD_CFLAGS	+= -ffixed-x18
 endif
 
+# Gold rejects -m with LLVMgold bitcode input (the LTO module link).
 ifeq ($(CONFIG_CPU_BIG_ENDIAN), y)
 KBUILD_CPPFLAGS	+= -mbig-endian
 AS		+= -EB
-LD		+= -EB
+ifneq ($(ld-name),gold)
+ld-emul		:= $(call ld-option, -maarch64elfb, -maarch64linuxb)
+endif
+LDFLAGS		+= -EB $(ld-emul)
 UTS_MACHINE	:= aarch64_be
 else
 KBUILD_CPPFLAGS	+= -mlittle-endian
 AS		+= -EL
-LD		+= -EL
+ifneq ($(ld-name),gold)
+ld-emul		:= $(call ld-option, -maarch64elf, -maarch64linux)
+endif
+LDFLAGS		+= -EL $(ld-emul)
 UTS_MACHINE	:= aarch64
 endif
 

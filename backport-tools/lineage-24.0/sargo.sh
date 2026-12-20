@@ -1,0 +1,121 @@
+#!/bin/bash
+# LineageOS 24.0 for the Pixel 3a (sargo): one command. Installed as ~/bin/sargo.
+#
+#   sargo update     pull LineageOS (and rebase the forks), commit the upstream kernel fixes that
+#                    apply as is, build the ROM with this kernel tree, then test that ROM's kernel
+#                    on the phones (RAM boot: nothing is flashed). On PASS: push the kernel,
+#                    publish the ROM as a GitHub release and install it on every phone in
+#                    phones.conf (no taps). On FAIL nothing is published or installed.
+#   sargo update --if-changed   the same, but stop after the pull when neither LineageOS nor the
+#                    kernel changed since the last release
+#   sargo install    install the newest release on the phone (args: --all | tested | rom.zip [gapps.zip])
+#   sargo test       test this kernel tree on the phone without building the ROM (a kernel change
+#                    in progress; builds the kernel alone, about 35 minutes)
+#
+# SARGO_SKIP_HOSTS="gpu" keeps the test and the install off those machines' phones; their checks
+# run on this machine's phone instead.
+#
+# One sargo command runs at a time (they share the build tree and the phone).
+# Logs: ~/sargo-bpf-test/logs/; test reports: ~/sargo-logs/; results: boot-test/results.tsv.
+set -euo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+SRC=$(cd "$HERE/../.." && pwd)
+
+case ${1:-} in
+  install) shift; exec bash "$HERE/phone-install-24.sh" "$@" ;;
+  test) shift; exec bash "$HERE/sargo-test.sh" "$@" ;;
+  update) IFCHANGED=; [ "${2:-}" = --if-changed ] && IFCHANGED=1 ;;
+  *) sed -n '2,18p' "$0"; exit 1 ;;
+esac
+
+T=~/android/lineage-24.0
+OUT=$T/out/target/product/sargo
+LOG=~/sargo-bpf-test/logs/build-24.log
+REPO=xbill9/android_kernel_google_msm-4.9
+DATE=$(date +%Y%m%d-%H%M)   # unique, so a rebuild never replaces a published release
+TAG=lineage-24.0-sargo-$DATE
+DIR=~/sargo-bpf-test/build-24.0-$DATE
+step() { echo; echo "== $(date +%T) $*"; }
+stop() { echo; echo "== STOPPED: $*"; exit 1; }
+
+. "$HERE/sargo-lock.sh"; sargo_lock "sargo update"
+export SARGO_LOCK_OWNER=$$   # the test below runs under this lock
+
+step "1/6 pull: kernel tree, upstream kernel fixes, LineageOS, forks"
+git -C "$SRC" pull -q --ff-only || stop "this kernel tree and GitHub main have diverged; merge them first"
+bash "$SRC/backport-tools/check-upstream.sh" --apply
+cp "$HERE/local_manifest-sargo.xml" "$T/.repo/local_manifests/sargo.xml"
+cd "$T"
+# A project the local manifest moves to another repository (art to xbill9/android_art on
+# 2026-11-26) needs --force-sync once: repo will not swap a checked-out project's git dir by
+# itself. Do it for those projects only, when they have no local changes or branches to lose.
+SYNCLOG=~/sargo-bpf-test/logs/repo-sync.log
+if ! repo sync -c -j8 --no-tags --no-clone-bundle --optimized-fetch 2>&1 | tee "$SYNCLOG"; then
+  moved=$(grep -oE 'use `repo sync --force-sync [^`]+`' "$SYNCLOG" | awk '{print $NF}' | tr -d '`' | sort -u)
+  [ -n "$moved" ] || stop "repo sync failed (above)"
+  for p in $moved; do
+    [ -z "$(git -C "$p" status --porcelain)$(git -C "$p" for-each-ref refs/heads)" ] \
+      || stop "repo sync wants --force-sync for $p, which has local changes or branches; save them, then run repo sync --force-sync $p"
+  done
+  echo "moved to another repository: $moved (force-sync)"
+  repo sync -c --force-sync --no-tags --no-clone-bundle $moved || stop "repo sync --force-sync $moved failed (above)"
+  repo sync -c -j8 --no-tags --no-clone-bundle --optimized-fetch || stop "repo sync failed (above)"
+fi
+behind=$(bash "$HERE/update-forks.sh" | grep -v ' 0 behind' | cut -d: -f1 || true)
+if [ -n "$behind" ]; then
+  echo "rebasing forks: $behind"
+  bash "$HERE/update-forks.sh" --apply $behind || stop "a fork rebase conflicts (above); resolve it in that fork, push, run sargo update again"
+  repo sync -c --force-sync $behind
+fi
+# The ROM builds this tree's HEAD, including fixes not pushed yet; they are pushed only on PASS.
+# It checks out the newest commit that changed the kernel source, not HEAD: the version string
+# carries the commit id, and a new id alone relinks the whole kernel (full LTO, 25-85 minutes),
+# though commits to backport-tools (test results, the fix table) change nothing in it.
+KC=$(git -C "$SRC" log -1 --format=%H HEAD -- . ':(exclude)backport-tools')
+git -C "$T/kernel/google/msm-4.9" fetch -q --depth=1 "file://$SRC" "$KC"
+git -C "$T/kernel/google/msm-4.9" checkout -q "$KC"
+echo "kernel: $(git -C "$SRC" log -1 --format='%h %s' "$KC" | cut -c1-80)"
+# What this build is made of: the kernel source (without backport-tools, whose commits, such as
+# the test result each run pushes, change nothing in the ROM) and every project's revision.
+STATE_FILE=~/sargo-bpf-test/last-published.state
+STATE=$( { git -C "$SRC" ls-tree -r "$KC" | grep -v $'\tbackport-tools/'; repo manifest -r -o - 2>/dev/null | grep -v 'kernel/google/msm-4.9'; } | sha256sum | cut -c1-16)
+if [ -n "$IFCHANGED" ] && [ "$STATE" = "$(cat "$STATE_FILE" 2>/dev/null)" ]; then
+  step "done: nothing changed since the last release ($STATE)"; exit 0
+fi
+
+step "2/6 build the ROM (log: $LOG)"
+( set +eu +o pipefail
+  source build/envsetup.sh
+  lunch lineage_sargo cp2a userdebug && m bacon -j"$(nproc)" ) > "$LOG" 2>&1
+grep -q '#### build completed successfully' "$LOG" || { tail -30 "$LOG"; stop "ROM build failed (log: $LOG)"; }
+[ "$(git -C "$T/kernel/google/msm-4.9" rev-parse HEAD)" = "$KC" ] || stop "the ROM's kernel checkout moved during the build"
+
+step "3/6 test the ROM's kernel on the phone"
+[ "$(adb devices | grep -c 'device$')" = 1 ] || stop "no phone on adb: the ROM is built ($OUT) but not tested, so not published"
+KOUT=$OUT/obj/KERNEL_OBJ bash "$HERE/sargo-test.sh" --no-build --push \
+  || stop "the test failed (report above); nothing pushed or published"
+R=$(tail -1 "$HERE/boot-test/results.tsv")
+
+# The test above boots the new kernel on each phone's installed system; this installs the whole
+# build on this machine's phone and boots it (20261118-1835 passed the test and did not boot).
+step "4/6 install the ROM on this machine's phone and boot it"
+bash "$HERE/phone-install-24.sh" --boot-only "$OUT/lineage_sargo-ota.zip" \
+  || stop "the ROM did not boot on the phone (above); nothing published"
+
+step "5/6 publish $TAG"
+mkdir -p "$DIR"
+cp "$OUT/lineage_sargo-ota.zip" "$DIR/lineage-24.0-$DATE-UNOFFICIAL-sargo.zip"
+cp "$OUT"/{boot,dtbo,vbmeta}.img "$DIR/"
+cp .repo/local_manifests/sargo.xml "$DIR/local_manifest-sargo.xml"
+(cd "$DIR" && sha256sum * > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
+NOTES="Kernel $(cut -f2 <<< "$R") ($KC on GitHub main): sargo-test $(cut -f3 <<< "$R") on $(cut -f1 <<< "$R"), RAM-booted on a Pixel 3a.
+Installed and booted on a phone before publishing (without GApps); \`sargo install\` marks it Latest when its hardware check passes."
+gh release create "$TAG" "$DIR"/* -R "$REPO" --prerelease \
+  --title "LineageOS 24.0 for Pixel 3a (sargo), $DATE" --notes "$NOTES"
+echo "$STATE" > "$STATE_FILE"
+echo "published: https://github.com/$REPO/releases/tag/$TAG"
+
+step "6/6 install it on every phone in phones.conf"
+bash "$HERE/phone-install-24.sh" --all "$TAG" \
+  || echo "not installed on every phone (above): run sargo-install $TAG there"   # by tag: the release list lags a new release
+step "done: https://github.com/$REPO/releases/tag/$TAG"

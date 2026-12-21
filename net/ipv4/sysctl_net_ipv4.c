@@ -27,9 +27,7 @@
 
 static int zero __read_only;
 static int one __read_only = 1;
-static int three __read_only = 3;
 static int four __read_only = 4;
-static int hundred __read_only = 100;
 static int thousand __read_only = 1000;
 static int gso_max_segs __read_only = GSO_MAX_SEGS;
 static int tcp_retr1_max __read_only = 255;
